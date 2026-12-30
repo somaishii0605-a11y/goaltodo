@@ -112,14 +112,8 @@ function todoView(){
 }
 const REQ=t=>['友達より：「'+t+'」、今日お願いできない？','先輩より：悪いけど「'+t+'」頼んでいい？','後輩より：「'+t+'」、手伝ってほしいです！'];
 const ask=n=>REQ(n.t)[n.id.charCodeAt(0)%3];
-let dice=null;
-const candidates=()=>[...S.goals.flatMap(g=>{const b=g.c.find(n=>state(n)!=2);return b?leaves(b):[]}),...S.daily.filter(x=>!x.ask)].filter(n=>state(n)!=2);
 function extras(){
- const d=dice&&any(dice);
- let h=`<div class="bar">${B('dice','🎲 サイコロで決める')}${B('fake','他人のふりモード：'+(S.fake?'オン':'オフ'),'',S.fake?'on':'')}</div>`;
- if(dice==='none')h+='<p class="sub">残っているやることはありません。</p>';
- else if(d)h+=`<div class="ask">出た一歩：<b>${esc(d[0].t)}</b><br><span class="sub">言い訳なしでどうぞ。</span><div class="bar" style="margin:8px 0 0">${B('go','これをやる',d[0].id,'on')}</div></div>`;
- return h;
+ return `<div class="bar">${B('fake','他人のふりモード：'+(S.fake?'オン':'オフ'),'',S.fake?'on':'')}</div>`;
 }
 function notView(){
  return `<h2>逆ToDo（今日やらないこと）</h2><ul class="tree">${(S.nots||[]).map(x=>`<li><div class="row"><span class="name">${esc(x.t)}</span>${B('kept',x.done==today()?'守れた ✓':'守れた',x.id,x.done==today()?'on':'')}${del('rmnot',x.id)}</div></li>`).join('')}</ul>${addForm('not','例：寝る前にSNSを見ない')}`;
@@ -169,8 +163,6 @@ document.addEventListener('click',e=>{
  if(a=='st'){touch();const r=b.getBoundingClientRect(),n=any(i)[0];n.s=(n.s+1)%3;if(n.s==2){n.at=Date.now();pan();party(r.x+22,r.y+22)}}
  if(a=='open')open=open==i?null:i;
  if(a=='fold')exp[i]=!isOpen(find(i,goal().c)[0]);
- if(a=='dice'){const c=candidates();dice=c.length?c[Math.floor(Math.random()*c.length)].id:'none'}
- if(a=='go'){const n=any(i)[0];n.s=1;dice=null}
  if(a=='fake')S.fake=!S.fake;
  if(a=='kept'){const x=S.nots.find(x=>x.id==i);if(x.done==today())x.done='';else{x.done=today();const r=b.getBoundingClientRect();pan();party(r.x+20,r.y)}}
  if(a=='rmnot')S.nots=S.nots.filter(x=>x.id!=i);
@@ -273,6 +265,32 @@ function cloudBox(){
  if(panel=='backup')h+=`<div class="ask">${C('snap','今の状態を保存')}${backs.map((b,j)=>`<p>${new Date(b.created_at).toLocaleString('ja-JP')} ${C('restore','この状態に戻す',j)}</p>`).join('')}${C('close','閉じる')}</div>`;
  return h;
 }
+let chat=null,draft='';
+const line=m=>`<p style="margin:6px 0;overflow-wrap:anywhere"><span class="sub">${esc(chat.names[m.user_id]||'?')}　${new Date(m.created_at).toLocaleString('ja-JP',{month:'numeric',day:'numeric',hour:'2-digit',minute:'2-digit'})}</span><br>${esc(m.body)}</p>`;
+function paint(){
+ const box=document.getElementById('log');if(!box||!chat)return;
+ box.innerHTML=chat.list.map(line).join('')||'<p class="sub">まだメッセージはありません。</p>';
+ box.scrollTop=box.scrollHeight;
+}
+async function loadChat(sid){
+ const c=chat;
+ const rows=ok(await sb.from('goal_messages').select('id,user_id,body,created_at').eq('goal_id',sid).order('created_at',{ascending:false}).limit(100));
+ const ids=[...new Set(rows.map(r=>r.user_id))].filter(i=>!c.names[i]);
+ if(ids.length)ok(await sb.from('profiles').select('id,username').in('id',ids)).forEach(p=>c.names[p.id]=p.username);
+ if(chat!==c)return;
+ c.list=rows.reverse();paint();
+}
+function watch(){
+ const sid=tab=='g'&&goal()?goal().sid:null;
+ if(chat&&chat.sid===sid)return;
+ if(chat){sb.removeChannel(chat.ch);chat=null;draft=''}
+ if(!sid)return;
+ chat={sid,list:[],names:{}};
+ chat.ch=sb.channel('chat-'+sid+'-'+Date.now()).on('postgres_changes',{event:'INSERT',schema:'public',table:'goal_messages',filter:'goal_id=eq.'+sid},()=>loadChat(sid).catch(fail))
+  .subscribe(s=>{if(s=='SUBSCRIBED')loadChat(sid).catch(fail)});
+ loadChat(sid).catch(fail);
+}
+const chatBox=()=>`<h2>チャット</h2><div id="log" style="max-height:260px;overflow-y:auto"></div><form data-m="1"><input type="text" name="m" placeholder="メッセージ" aria-label="メッセージ" maxlength="500" required autocomplete="off"><button>送る</button></form>`;
 const draw=render;
 render=()=>{
  if(!me||!ready)return;
@@ -283,10 +301,13 @@ render=()=>{
   if(g&&g.role=='view')app.querySelectorAll('.st,.tools,form[data-f]:not([data-f=newgoal]),[data-a=ai]').forEach(e=>e.matches('.st')?e.disabled=true:e.remove());
   if(g&&g.role&&g.role!='owner'){const d=app.querySelector('[data-a=rmgoal]');if(d)d.parentNode.remove()}
   app.insertAdjacentHTML('afterbegin',cloudBox());
+  if(g&&g.sid)app.insertAdjacentHTML('beforeend',chatBox());
  }else{
   app.querySelectorAll('.st').forEach(e=>{if(viewIds.has(e.dataset.i))e.disabled=true});
   if(msg)app.insertAdjacentHTML('afterbegin',`<p class="ask">${esc(msg)}</p>`);
  }
+ watch();paint();
+ const mi=app.querySelector('[data-m] input');if(mi){mi.value=draft;mi.oninput=()=>draft=mi.value}
  app.insertAdjacentHTML('beforeend',`<p class="sub" style="margin-top:24px">${esc(name)} でログイン中 ${C('logout','ログアウト')}</p>`);
 };
 
@@ -304,11 +325,18 @@ document.addEventListener('click',async e=>{
   if(a=='unshare'){ok(await sb.from('goal_shares').delete().eq('goal_id',goal().sid).eq('user_id',v));await openPanel('share')}
   if(a=='snap'){await sync();ok(await sb.from('goal_backups').insert({goal_id:goal().sid,data:goal().c}));msg='保存しました';await openPanel('backup')}
   if(a=='restore'){if(b.textContent!='本当に戻す'){b.textContent='本当に戻す';return}goal().c=JSON.parse(JSON.stringify(backs[v].data));panel=null;msg='戻しました';save();render()}
-  if(a=='logout'){clearTimeout(timer);await sync();if(msg)return;await sb.auth.signOut();localStorage.removeItem(KEY);location.reload()}
+  if(a=='logout'){clearTimeout(timer);await sync();if(msg)return;if(chat)sb.removeChannel(chat.ch);await sb.auth.signOut();localStorage.removeItem(KEY);location.reload()}
  }catch(err){fail(err)}
 });
 document.addEventListener('submit',async e=>{
  const f=e.target;
+ if(f.dataset.m){
+  e.preventDefault();
+  const inp=f.querySelector('input'),body=inp.value.trim(),sid=goal().sid;if(!body)return;
+  inp.value='';draft='';
+  try{ok(await sb.from('goal_messages').insert({goal_id:sid,body}));await loadChat(sid)}
+  catch(err){inp.value=draft=body;fail(err)}
+ }
  if(f.dataset.s){
   e.preventDefault();
   try{
