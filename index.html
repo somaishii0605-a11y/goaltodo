@@ -90,12 +90,33 @@ function tree(list,top){
  ${op?`<div class="tools">${B('open','下に分ける',n.id)}${sample?B('ai','AIに案を出してもらう',n.id):''}${top&&j?B('up','順番を上へ',n.id):''}${del('rm',n.id)}</div>
  ${open==n.id?addForm(n.id,'この下のやること'):''}${ideaBox(n.id)}${n.c.length?tree(n.c):''}`:''}</li>`}).join('')}</ul>`;
 }
+let bulk={open:false,want:'',text:'',msg:''};
+const promptText=()=>`ゴール「${goal().t}」のために、次のことをしたいです：${bulk.want}
+やることを実行順に分けてください。返事は下の形式の文章だけにしてください。
+大きなやること
+- 小さな一歩
+- 小さな一歩`;
+function parseList(text){
+ const out=[];
+ for(const raw of text.split('\n')){
+  const s=raw.replace(/\*\*|`/g,'').trim();if(!s)continue;
+  const child=/^\s+\S/.test(raw)||/^[-*・•]/.test(s);
+  const t=s.replace(/^(?:#+\s*|[-*・•]\s*|\d+[.)．、]\s*)+/,'').slice(0,80);if(!t)continue;
+  if(child&&out.length)out[out.length-1].c.push(node(t));else out.push(node(t));
+ }
+ return out;
+}
+function bulkBox(){
+ if(!bulk.open)return `<p>${B('bulk','🤖 AIで一括作成')}</p>`;
+ const ta=(k,ph,rows)=>`<textarea data-k="${k}" rows="${rows}" placeholder="${ph}" aria-label="${ph}" style="width:100%;font:inherit;padding:8px;border:1px solid var(--line);border-radius:8px">${esc(bulk[k])}</textarea>`;
+ return `<form data-b="1" class="ask"><b>① やりたいことを書く</b>${ta('want','例：文化祭の受付を担当する',2)}${B('copy','依頼文をコピー')}<p class="sub">ChatGPTやClaudeに貼って、返事をコピーします。</p><b>② 返事を貼る</b>${ta('text','ここに貼り付け',6)}<button class="on">まとめて追加</button>${B('bulk','閉じる')}<p class="sub">${esc(bulk.msg)}</p></form>`;
+}
 function goalView(){
  const g=goal();
  let h=`<div class="bar">${S.goals.map((x,j)=>B('pick',esc(x.t),j,j==S.cur?'on':'')).join('')}${B('open','＋ 新しいゴール','newgoal')}</div>`;
  if(open=='newgoal'||!g)h+=addForm('newgoal','ゴールを書く');
  if(!g)return h;
- return h+`<div class="goal">${esc(g.t)}</div>${tree(g.c,true)}${addForm('root','大きなやることを追加')}${sample?B('ai','AIに案を出してもらう','root'):''}${ideaBox('root')}<p>${del('rmgoal',g.id)} <span class="sub">このゴール全体</span></p>`;
+ return h+`<div class="goal">${esc(g.t)}</div>${tree(g.c,true)}${bulkBox()}${addForm('root','大きなやることを追加')}${sample?B('ai','AIに案を出してもらう','root'):''}${ideaBox('root')}<p>${del('rmgoal',g.id)} <span class="sub">このゴール全体</span></p>`;
 }
 const item=(n,extra)=>`<li><div class="row"><span class="name">${esc(n.t)}<br><span class="sub">${extra}</span></span>${btn(n)}</div></li>`;
 function todoView(){
@@ -166,6 +187,9 @@ document.addEventListener('click',e=>{
  if(a=='fake')S.fake=!S.fake;
  if(a=='kept'){const x=S.nots.find(x=>x.id==i);if(x.done==today())x.done='';else{x.done=today();const r=b.getBoundingClientRect();pan();party(r.x+20,r.y)}}
  if(a=='rmnot')S.nots=S.nots.filter(x=>x.id!=i);
+ if(a=='bulk'){bulk.open=!bulk.open;bulk.msg=''}
+ if(a=='copy'){const t=promptText();if(!bulk.want.trim()){bulk.msg='先にやりたいことを書いてください';return render()}
+  Promise.resolve().then(()=>navigator.clipboard.writeText(t)).then(()=>{bulk.msg='コピーしました';render()}).catch(()=>{bulk.msg='コピーできないので、次の文を手でコピーしてください：'+t;render()});return}
  if(a=='pick'){S.cur=+i;ideas=null;open=null}
  if(a=='type')type=i;
  if(a=='rm'){const[n,list]=any(i);const d=S.daily.indexOf(n);if(d>=0)S.daily.splice(d,1);else for(const g of S.goals){const f=find(i,g.c);if(f){f[1].splice(f[1].indexOf(f[0]),1);break}}}
@@ -180,13 +204,21 @@ document.addEventListener('click',e=>{
 });
 document.addEventListener('submit',e=>{
  e.preventDefault();
- const f=e.target,k=f.dataset.f,d=new FormData(f),t=d.get('t').trim();if(!t)return;
+ const f=e.target,k=f.dataset.f,d=new FormData(f),t=(d.get('t')||'').trim();if(!t)return;
  if(k=='not'){(S.nots=S.nots||[]).push({id:id(),t})}
  else if(k=='newgoal'){S.goals.push({id:id(),t,c:[]});S.cur=S.goals.length-1;open=null}
  else if(k=='daily'){const times={};for(let w=0;w<7;w++)if(d.get('d'+w))times[w]=d.get('d'+w);S.daily.push({id:id(),t,s:0,type,times})}
  else if(k=='root')goal().c.push(node(t));
  else find(k,goal().c)[0].c.push(node(t));
  save();render();
+});
+document.addEventListener('input',e=>{const k=e.target.dataset&&e.target.dataset.k;if(k)bulk[k]=e.target.value});
+document.addEventListener('submit',e=>{
+ if(!e.target.dataset.b)return;
+ e.preventDefault();
+ const list=parseList(bulk.text);
+ if(!list.length){bulk.msg='②に返事を貼ってください';return render()}
+ goal().c.push(...list);bulk={open:false,want:'',text:'',msg:''};save();render();
 });
 document.addEventListener('visibilitychange',()=>{if(!document.hidden){const d=S.day;roll();if(d!=S.day)render()}});
 roll();render();
@@ -298,7 +330,7 @@ render=()=>{
  const viewIds=new Set(S.goals.filter(g=>g.role=='view').flatMap(g=>g.c.flatMap(leaves).map(n=>n.id)));
  if(tab=='g'){
   const g=goal();
-  if(g&&g.role=='view')app.querySelectorAll('.st,.tools,form[data-f]:not([data-f=newgoal]),[data-a=ai]').forEach(e=>e.matches('.st')?e.disabled=true:e.remove());
+  if(g&&g.role=='view')app.querySelectorAll('.st,.tools,form[data-f]:not([data-f=newgoal]),form[data-b],[data-a=bulk],[data-a=ai]').forEach(e=>e.matches('.st')?e.disabled=true:e.remove());
   if(g&&g.role&&g.role!='owner'){const d=app.querySelector('[data-a=rmgoal]');if(d)d.parentNode.remove()}
   app.insertAdjacentHTML('afterbegin',cloudBox());
   if(g&&g.sid)app.insertAdjacentHTML('beforeend',chatBox());
