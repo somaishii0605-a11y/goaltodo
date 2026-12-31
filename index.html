@@ -91,11 +91,22 @@ function tree(list,top){
  ${open==n.id?addForm(n.id,'この下のやること'):''}${ideaBox(n.id)}${n.c.length?tree(n.c):''}`:''}</li>`}).join('')}</ul>`;
 }
 let bulk={open:false,want:'',text:'',msg:''};
-const promptText=()=>`ゴール「${goal().t}」のために、次のことをしたいです：${bulk.want}
-やることを実行順に分けてください。返事は下の形式の文章だけにしてください。
+const promptText=()=>`今、「ゴールToDo」というアプリを使っています。
+ゴールを「大きなやること」と、その中の「小さな一歩」に分けて、上から順番に進めるアプリです。今の大きなやることの一歩だけがToDoに出ます。
+今のゴールは「${goal().t}」です。
+以下の【やってほしいこと】を、このアプリの仕組みに合わせて分けてください。
+
+ルール
+・実行する順に並べる
+・小さな一歩は、すぐ始められる具体的な行動にする
+・返事は次の形式だけにして、あいさつや説明は書かない
+
 大きなやること
 - 小さな一歩
-- 小さな一歩`;
+- 小さな一歩
+
+【やってほしいこと】
+${bulk.want}`;
 function parseList(text){
  const out=[];
  for(const raw of text.split('\n')){
@@ -109,7 +120,7 @@ function parseList(text){
 function bulkBox(){
  if(!bulk.open)return `<p>${B('bulk','🤖 AIで一括作成')}</p>`;
  const ta=(k,ph,rows)=>`<textarea data-k="${k}" rows="${rows}" placeholder="${ph}" aria-label="${ph}" style="width:100%;font:inherit;padding:8px;border:1px solid var(--line);border-radius:8px">${esc(bulk[k])}</textarea>`;
- return `<form data-b="1" class="ask"><b>① やりたいことを書く</b>${ta('want','例：文化祭の受付を担当する',2)}${B('copy','依頼文をコピー')}<p class="sub">ChatGPTやClaudeに貼って、返事をコピーします。</p><b>② 返事を貼る</b>${ta('text','ここに貼り付け',6)}<button class="on">まとめて追加</button>${B('bulk','閉じる')}<p class="sub">${esc(bulk.msg)}</p></form>`;
+ return `<form data-b="1" class="ask"><b>① やってほしいこと（空欄なら、AIに貼ってから一番下に書く）</b>${ta('want','例：文化祭の受付を担当する',2)}${B('copy','依頼文をコピー')}<p class="sub">ChatGPTやClaudeに貼って、返事をコピーします。</p><b>② 返事を貼る</b>${ta('text','ここに貼り付け',6)}<button class="on">まとめて追加</button>${B('bulk','閉じる')}<p class="sub">${esc(bulk.msg)}</p></form>`;
 }
 function goalView(){
  const g=goal();
@@ -188,7 +199,7 @@ document.addEventListener('click',e=>{
  if(a=='kept'){const x=S.nots.find(x=>x.id==i);if(x.done==today())x.done='';else{x.done=today();const r=b.getBoundingClientRect();pan();party(r.x+20,r.y)}}
  if(a=='rmnot')S.nots=S.nots.filter(x=>x.id!=i);
  if(a=='bulk'){bulk.open=!bulk.open;bulk.msg=''}
- if(a=='copy'){const t=promptText();if(!bulk.want.trim()){bulk.msg='先にやりたいことを書いてください';return render()}
+ if(a=='copy'){const t=promptText();
   Promise.resolve().then(()=>navigator.clipboard.writeText(t)).then(()=>{bulk.msg='コピーしました';render()}).catch(()=>{bulk.msg='コピーできないので、次の文を手でコピーしてください：'+t;render()});return}
  if(a=='pick'){S.cur=+i;ideas=null;open=null}
  if(a=='type')type=i;
