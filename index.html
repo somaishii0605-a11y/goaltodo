@@ -45,7 +45,7 @@ nav button{flex:1;padding:11px;font-weight:700}
 .pop{position:fixed;width:8px;height:13px;pointer-events:none;z-index:9}
 </style></head><body>
 <main id="app"></main>
-<nav><button id="tg">ゴール</button><button id="tt">ToDo</button></nav>
+<nav><button id="tg">ゴール</button><button id="tt">ToDo</button><button id="tn">みんな</button></nav>
 <script>
 const KEY='goaltodo1',WD=['日','月','火','水','木','金','土'];
 const id=()=>Math.random().toString(36).slice(2,9);
@@ -152,7 +152,7 @@ function notView(){
 }
 function render(){
  document.getElementById('app').innerHTML=tab=='g'?goalView():tab=='t'?extras()+todoView()+notView():'';
- tg.className=tab=='g'?'on':'';tt.className=tab=='t'?'on':'';
+ tg.className=tab=='g'?'on':'';tt.className=tab=='t'?'on':'';tn.className=tab=='n'?'on':'';
 }
 let ac;
 function pan(){
@@ -187,7 +187,7 @@ async function suggest(k){
 }
 document.addEventListener('click',e=>{
  const tabBtn=e.target.closest('nav button');
- if(tabBtn){tab=tabBtn.id=='tg'?'g':'t';open=null;roll();return render()}
+ if(tabBtn){tab=tabBtn.id=='tg'?'g':tabBtn.id=='tt'?'t':'n';open=null;roll();return render()}
  const b=e.target.closest('[data-a]');if(!b)return;
  const a=b.dataset.a,i=b.dataset.i;
  if((a=='rm'||a=='rmgoal'||a=='rmnot')&&sure!=i){sure=i;return render()}
@@ -235,6 +235,8 @@ document.addEventListener('visibilitychange',()=>{if(!document.hidden){const d=S
 roll();render();
 (async()=>{try{sample=await window.claude?.use('sample');if(sample)render()}catch(e){}})();
 </script>
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/leaflet@1.9.4/dist/leaflet.css">
+<script src="https://cdn.jsdelivr.net/npm/leaflet@1.9.4/dist/leaflet.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.57.4/dist/umd/supabase.js"></script>
 <script>
 (()=>{
@@ -303,7 +305,7 @@ function cloudBox(){
  const g=goal();let h=msg?`<p class="ask">${esc(msg)}</p>`:'';
  if(!g)return h;
  if(g.role!='owner'&&g.role)h+=`<p class="sub">共有されたゴール（${g.role=='edit'?'編集できる':'見るだけ'}）</p>`;
- h+=`<div class="bar">${g.role!='view'&&g.role!='edit'?C('share','👥 共有'):''}${g.role!='view'?C('backup','💾 バックアップ'):''}${g.sid?'<button type="button" data-l="call">📞 通話</button><button type="button" data-l="loc">📍 位置共有</button>':''}</div>`;
+ h+=`<div class="bar">${g.role!='view'&&g.role!='edit'?C('share','👥 共有'):''}${g.role!='view'?C('backup','💾 バックアップ'):''}</div>`;
  if(panel=='share')h+=`<div class="ask"><form data-s="1"><input type="text" name="u" placeholder="相手のユーザー名" required autocapitalize="none"><select name="r"><option value="view">見るだけ</option><option value="edit">編集できる</option></select><button>共有する</button></form>${shares.map(s=>`<p>${esc(s.name)}（${s.role=='edit'?'編集できる':'見るだけ'}） ${C('unshare','解除',s.user_id)}</p>`).join('')}${C('close','閉じる')}</div>`;
  if(panel=='backup')h+=`<div class="ask">${C('snap','今の状態を保存')}${backs.map((b,j)=>`<p>${new Date(b.created_at).toLocaleString('ja-JP')} ${C('restore','この状態に戻す',j)}</p>`).join('')}${C('close','閉じる')}</div>`;
  return h;
@@ -416,17 +418,39 @@ async function start(user){
 }
 document.addEventListener('visibilitychange',()=>{if(!document.hidden&&ready&&!timer)queue=queue.then(push).then(pull).catch(fail)});
 let live=null;
-const panelEl=document.createElement('div');
-panelEl.style.cssText='position:fixed;left:8px;right:8px;bottom:calc(70px + env(safe-area-inset-bottom,0px));max-height:35vh;overflow:auto;background:#fff;border:2px solid var(--goal);border-radius:12px;padding:10px;z-index:8';
-panelEl.hidden=true;document.body.append(panelEl);
+const panelEl=document.createElement('div'),ctl=document.createElement('div'),mapEl=document.createElement('div'),listEl=document.createElement('div');
+mapEl.style.cssText='height:55vh;border:1px solid var(--line);border-radius:12px;position:relative;z-index:0';
+panelEl.append(ctl,mapEl,listEl);panelEl.hidden=true;app.before(panelEl);
+let map=null,pins=null,pinKey='';
 const L=(a,t)=>`<button type="button" data-l="${a}">${t}</button>`;
 const others=()=>Object.entries(live.ch.presenceState()).filter(([k])=>k!=me).map(([k,v])=>({id:k,...v[v.length-1]}));
-function paintLive(){
- panelEl.hidden=!live;if(!live)return;
- const list=others();
- panelEl.innerHTML=`<b>${esc(live.title)}</b><div class="bar" style="margin:6px 0">${L('call',live.mic?'📞 通話を抜ける':'📞 通話に参加')}${live.mic?L('mute',live.muted?'🔇 ミュート中':'🎙 マイクON'):''}${L('loc',live.watch!=null?'📍 位置共有を止める':'📍 位置を共有')}</div>`
-  +(list.map(p=>`<p style="margin:4px 0">${esc(p.name||'?')}　${p.call?'📞通話中':''} ${p.loc?`<a href="https://www.google.com/maps?q=${+p.loc[0]},${+p.loc[1]}" target="_blank" rel="noopener">📍地図で見る</a>`:''}</p>`).join('')||'<p class="sub">ほかの人はまだいません。相手も同じゴールで押すと表示されます。</p>');
+function paintMap(people){
+ const M=window.L;
+ if(!M){mapEl.textContent='地図を読み込めませんでした。ページを再読み込みしてください。';return}
+ if(!map){
+  map=M.map(mapEl).setView([35.68,139.76],5);
+  M.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png',{maxZoom:19,attribution:'© OpenStreetMap contributors'}).addTo(map);
+  pins=M.layerGroup().addTo(map);
+ }
+ map.invalidateSize();pins.clearLayers();
+ for(const p of people)M.circleMarker(p.loc,{radius:10,color:'#fff',weight:3,fillColor:p.self?'#1667d9':'#1fb355',fillOpacity:1}).bindTooltip(esc(p.name),{permanent:true,direction:'top'}).addTo(pins);
+ const key=people.map(p=>p.name).sort().join();
+ if(key!==pinKey){pinKey=key;if(people.length)map.fitBounds(people.map(p=>p.loc),{padding:[40,40],maxZoom:16})}
 }
+function paintLive(){
+ document.getElementById('tn').textContent=live&&live.mic?'みんな 📞':'みんな';
+ panelEl.hidden=tab!='n'||!me||!ready;
+ if(panelEl.hidden)return;
+ let h=live?`<div class="goal">${esc(live.title)}</div>`:`<p class="sub">どのゴールの仲間とつながりますか？</p><div class="bar">${S.goals.map((g,j)=>g.sid?B('pick',esc(g.t),j,j==S.cur?'on':''):'').join('')}</div>`;
+ ctl.innerHTML=h+`<div class="bar" style="margin-top:10px">${L('call',live&&live.mic?'📞 通話を抜ける':'📞 通話に参加')}${live&&live.mic?L('mute',live.muted?'🔇 ミュート中':'🎙 マイクON'):''}${L('loc',live&&live.watch!=null?'📍 位置共有を止める':'📍 位置を共有')}</div>`;
+ const list=live?others():[];
+ listEl.innerHTML=live?list.map(p=>`<p style="margin:6px 0">${esc(p.name||'?')}　${p.call?'📞通話中':''} ${p.loc?'📍位置を共有中':''}</p>`).join('')||'<p class="sub">ほかの人はまだいません。相手も同じゴールで参加すると表示されます。</p>':'<p class="sub">通話か位置共有を押すと、仲間が表示されます。</p>';
+ const people=list.filter(p=>p.loc).map(p=>({name:p.name||'?',loc:p.loc}));
+ if(live&&live.loc)people.push({name:'自分',loc:live.loc,self:true});
+ paintMap(people);
+}
+const drawBase=render;
+render=()=>{drawBase();paintLive()};
 const track=()=>live&&live.ch.track({name,call:!!live.mic,at:live.at,loc:live.loc});
 const send=(to,data)=>live.ch.send({type:'broadcast',event:'sig',payload:{to,from:me,...data}});
 function drop(id){const p=live.peers[id];if(!p)return;p.pc.close();p.audio.remove();delete live.peers[id]}
@@ -470,14 +494,13 @@ async function join(){
 function leaveIfIdle(){if(live&&!live.mic&&live.watch==null){sb.removeChannel(live.ch);live=null}}
 async function toggle(a){
  if(!live)await join();
- else if(!panelEl.contains(document.activeElement)&&goal()&&live.title!=goal().t){note('先に「'+live.title+'」の通話・位置共有を終了してください');return}
  if(a=='call'){
   if(live.mic){live.mic.getTracks().forEach(t=>t.stop());live.mic=null;Object.keys(live.peers).forEach(drop)}
   else{live.mic=await navigator.mediaDevices.getUserMedia({audio:true});live.at=Date.now();live.muted=false}
  }
  if(a=='loc'){
   if(live.watch!=null){navigator.geolocation.clearWatch(live.watch);live.watch=null;live.loc=null}
-  else live.watch=navigator.geolocation.watchPosition(p=>{if(!live)return;live.loc=[p.coords.latitude,p.coords.longitude];if(Date.now()-live.sent>5000){live.sent=Date.now();track()}},
+  else live.watch=navigator.geolocation.watchPosition(p=>{if(!live)return;live.loc=[p.coords.latitude,p.coords.longitude];paintLive();if(Date.now()-live.sent>5000){live.sent=Date.now();track()}},
    ()=>{note('位置情報が使えません。ブラウザの許可を確認してください');navigator.geolocation.clearWatch(live.watch);live.watch=null;live.loc=null;track();leaveIfIdle();paintLive()},{enableHighAccuracy:true});
  }
  await track();leaveIfIdle();paintLive();if(live)onSync();
