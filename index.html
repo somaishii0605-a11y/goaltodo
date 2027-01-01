@@ -303,7 +303,7 @@ function cloudBox(){
  const g=goal();let h=msg?`<p class="ask">${esc(msg)}</p>`:'';
  if(!g)return h;
  if(g.role!='owner'&&g.role)h+=`<p class="sub">共有されたゴール（${g.role=='edit'?'編集できる':'見るだけ'}）</p>`;
- h+=`<div class="bar">${g.role!='view'&&g.role!='edit'?C('share','👥 共有'):''}${g.role!='view'?C('backup','💾 バックアップ'):''}</div>`;
+ h+=`<div class="bar">${g.role!='view'&&g.role!='edit'?C('share','👥 共有'):''}${g.role!='view'?C('backup','💾 バックアップ'):''}${g.sid?'<button type="button" data-l="call">📞 通話</button><button type="button" data-l="loc">📍 位置共有</button>':''}</div>`;
  if(panel=='share')h+=`<div class="ask"><form data-s="1"><input type="text" name="u" placeholder="相手のユーザー名" required autocapitalize="none"><select name="r"><option value="view">見るだけ</option><option value="edit">編集できる</option></select><button>共有する</button></form>${shares.map(s=>`<p>${esc(s.name)}（${s.role=='edit'?'編集できる':'見るだけ'}） ${C('unshare','解除',s.user_id)}</p>`).join('')}${C('close','閉じる')}</div>`;
  if(panel=='backup')h+=`<div class="ask">${C('snap','今の状態を保存')}${backs.map((b,j)=>`<p>${new Date(b.created_at).toLocaleString('ja-JP')} ${C('restore','この状態に戻す',j)}</p>`).join('')}${C('close','閉じる')}</div>`;
  return h;
@@ -415,6 +415,79 @@ async function start(user){
  }catch(e){ready=false;loginView('読み込みに失敗しました：'+e.message)}
 }
 document.addEventListener('visibilitychange',()=>{if(!document.hidden&&ready&&!timer)queue=queue.then(push).then(pull).catch(fail)});
+let live=null;
+const panelEl=document.createElement('div');
+panelEl.style.cssText='position:fixed;left:8px;right:8px;bottom:calc(70px + env(safe-area-inset-bottom,0px));max-height:35vh;overflow:auto;background:#fff;border:2px solid var(--goal);border-radius:12px;padding:10px;z-index:8';
+panelEl.hidden=true;document.body.append(panelEl);
+const L=(a,t)=>`<button type="button" data-l="${a}">${t}</button>`;
+const others=()=>Object.entries(live.ch.presenceState()).filter(([k])=>k!=me).map(([k,v])=>({id:k,...v[v.length-1]}));
+function paintLive(){
+ panelEl.hidden=!live;if(!live)return;
+ const list=others();
+ panelEl.innerHTML=`<b>${esc(live.title)}</b><div class="bar" style="margin:6px 0">${L('call',live.mic?'📞 通話を抜ける':'📞 通話に参加')}${live.mic?L('mute',live.muted?'🔇 ミュート中':'🎙 マイクON'):''}${L('loc',live.watch!=null?'📍 位置共有を止める':'📍 位置を共有')}</div>`
+  +(list.map(p=>`<p style="margin:4px 0">${esc(p.name||'?')}　${p.call?'📞通話中':''} ${p.loc?`<a href="https://www.google.com/maps?q=${+p.loc[0]},${+p.loc[1]}" target="_blank" rel="noopener">📍地図で見る</a>`:''}</p>`).join('')||'<p class="sub">ほかの人はまだいません。相手も同じゴールで押すと表示されます。</p>');
+}
+const track=()=>live&&live.ch.track({name,call:!!live.mic,at:live.at,loc:live.loc});
+const send=(to,data)=>live.ch.send({type:'broadcast',event:'sig',payload:{to,from:me,...data}});
+function drop(id){const p=live.peers[id];if(!p)return;p.pc.close();p.audio.remove();delete live.peers[id]}
+function peer(id){
+ const pc=new RTCPeerConnection({iceServers:[{urls:'stun:stun.l.google.com:19302'}]});
+ const audio=document.createElement('audio');audio.autoplay=true;audio.setAttribute('playsinline','');document.body.append(audio);
+ live.mic.getTracks().forEach(t=>pc.addTrack(t,live.mic));
+ pc.ontrack=e=>{audio.srcObject=e.streams[0];audio.play().catch(()=>{})};
+ pc.onicecandidate=e=>{if(e.candidate&&live)send(id,{cand:e.candidate})};
+ pc.onconnectionstatechange=()=>{if(pc.connectionState=='failed'){note('通話がつながりませんでした。別の回線で試してください');drop(id)}};
+ return live.peers[id]={pc,audio,wait:[]};
+}
+async function onSync(){
+ if(!live)return;
+ const list=others();
+ Object.keys(live.peers).forEach(id=>{if(!list.some(p=>p.id==id&&p.call))drop(id)});
+ if(live.mic)for(const p of list){
+  if(!p.call||live.peers[p.id]||!(p.at<live.at||(p.at==live.at&&p.id<me)))continue;
+  const {pc}=peer(p.id);await pc.setLocalDescription(await pc.createOffer());send(p.id,{desc:pc.localDescription});
+ }
+ paintLive();
+}
+async function onSig({payload:m}){
+ if(!live||!live.mic||m.to!=me)return;
+ const p=live.peers[m.from]||peer(m.from);
+ if(m.desc){
+  await p.pc.setRemoteDescription(m.desc);
+  for(const c of p.wait.splice(0))await p.pc.addIceCandidate(c);
+  if(m.desc.type=='offer'){await p.pc.setLocalDescription(await p.pc.createAnswer());send(m.from,{desc:p.pc.localDescription})}
+ }else if(m.cand){p.pc.remoteDescription?await p.pc.addIceCandidate(m.cand):p.wait.push(m.cand)}
+}
+async function join(){
+ const g=goal();if(!g||!g.sid)throw Error('ゴールの保存がまだです');
+ await sb.realtime.setAuth();
+ const ch=sb.channel('live:'+g.sid,{config:{private:true,presence:{key:me}}});
+ const l={ch,title:g.t,peers:{},mic:null,muted:false,watch:null,loc:null,at:0,sent:0};
+ ch.on('presence',{event:'sync'},()=>onSync().catch(fail)).on('broadcast',{event:'sig'},m=>onSig(m).catch(fail));
+ await new Promise((res,rej)=>ch.subscribe(s=>{if(s=='SUBSCRIBED')res();if(s=='CHANNEL_ERROR'||s=='TIMED_OUT'){sb.removeChannel(ch);rej(Error('接続できません。通話用のSQLを実行したか確認してください'))}}));
+ live=l;await track();
+}
+function leaveIfIdle(){if(live&&!live.mic&&live.watch==null){sb.removeChannel(live.ch);live=null}}
+async function toggle(a){
+ if(!live)await join();
+ else if(!panelEl.contains(document.activeElement)&&goal()&&live.title!=goal().t){note('先に「'+live.title+'」の通話・位置共有を終了してください');return}
+ if(a=='call'){
+  if(live.mic){live.mic.getTracks().forEach(t=>t.stop());live.mic=null;Object.keys(live.peers).forEach(drop)}
+  else{live.mic=await navigator.mediaDevices.getUserMedia({audio:true});live.at=Date.now();live.muted=false}
+ }
+ if(a=='loc'){
+  if(live.watch!=null){navigator.geolocation.clearWatch(live.watch);live.watch=null;live.loc=null}
+  else live.watch=navigator.geolocation.watchPosition(p=>{if(!live)return;live.loc=[p.coords.latitude,p.coords.longitude];if(Date.now()-live.sent>5000){live.sent=Date.now();track()}},
+   ()=>{note('位置情報が使えません。ブラウザの許可を確認してください');navigator.geolocation.clearWatch(live.watch);live.watch=null;live.loc=null;track();leaveIfIdle();paintLive()},{enableHighAccuracy:true});
+ }
+ await track();leaveIfIdle();paintLive();if(live)onSync();
+}
+document.addEventListener('click',async e=>{
+ const b=e.target.closest('[data-l]');if(!b)return;
+ const a=b.dataset.l;msg='';
+ if(a=='mute'){live.muted=!live.muted;live.mic.getAudioTracks().forEach(t=>t.enabled=!live.muted);return paintLive()}
+ try{await toggle(a)}catch(err){leaveIfIdle();paintLive();fail(err)}
+});
 loginView();
 sb.auth.getSession().then(r=>{if(r.data.session)start(r.data.session.user)});
 })();
